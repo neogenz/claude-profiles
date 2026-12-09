@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 
 APP = Path('/Applications/Claude.app')
 ROOT = Path.home() / 'Library/Application Support/Claude-Profile-Launcher'
@@ -52,6 +53,69 @@ def processes(data):
     return found
 
 
+SHARED_FOLDERS=('skills','agents','commands','rules','output-styles')
+
+
+def skipped(source):
+    # skills/synced holds the claude.ai skills of the account signed in to each profile, and
+    # Claude loads only that account's folder, so a copy from ~/.claude would never load.
+    # skills/.trash holds the skills Claude deleted in that profile, so it belongs to the profile too.
+    def ignore(directory, names):
+        skip={n for n in names if n in ('.git','node_modules','__pycache__','.DS_Store')}
+        if Path(directory)==source/'skills':
+            skip.update({'synced','.trash'}&set(names))
+        return skip
+    return ignore
+
+
+def safe_relative(rel):
+    parts=Path(rel).parts
+    return len(parts)>1 and parts[0] in SHARED_FOLDERS and '..' not in parts and not Path(rel).is_absolute()
+
+
+def earlier_copies(source, code):
+    # Syncs before the record existed overwrote every skill, agent or command that ~/.claude
+    # provides, so the files inside those in the profile came from it; other entries are the profile's own.
+    found=set()
+    for name in SHARED_FOLDERS:
+        if not (source/name).is_dir() or not (code/name).is_dir() or (code/name).is_symlink():
+            continue
+        ignore=skipped(source)
+        names=os.listdir(source/name)
+        for entry in sorted(set(names)-ignore(str(source/name),names)):
+            if (code/name/entry).is_symlink():
+                continue
+            if (code/name/entry).is_file():
+                found.add(name+'/'+entry)
+            for base, dirs, files in os.walk(code/name/entry):
+                dirs[:]=[d for d in dirs if d not in ignore(base,dirs)]
+                found.update(str((Path(base)/f).relative_to(code)) for f in files if f not in ignore(base,files))
+    return found
+
+
+def remove_dropped(code, gone):
+    # Only files an earlier sync copied are listed, so skills installed in this profile alone stay.
+    # They are moved aside, not deleted, so a removal can be undone.
+    backup=ROOT/'removed-by-sync'/code.name.lstrip('.')/time.strftime('%Y%m%d-%H%M%S')
+    moved=0
+    for rel in gone:
+        target=code
+        for part in Path(rel).parts:
+            target=target/part
+            if target.is_symlink(): break
+        if target.is_symlink() or not target.is_file():
+            continue
+        (backup/rel).parent.mkdir(parents=True,exist_ok=True)
+        shutil.move(target,backup/rel)
+        moved+=1
+        folder=target.parent
+        while folder!=code/Path(rel).parts[0] and not any(folder.iterdir()):
+            folder.rmdir()
+            folder=folder.parent
+    if moved:
+        print('Retirés du profil car supprimés dans ~/.claude :',moved,'fichier(s), mis de côté dans',backup)
+
+
 def sync(code):
     source=Path.home()/'.claude'
     # Source is always read-only. Plugins and all runtime state remain profile-specific.
@@ -86,7 +150,10 @@ def sync(code):
             if (code/name).is_symlink(): raise ValueError('Lien inattendu : '+name)
             shutil.copyfile(source/name,code/name)
     # Copy personal definitions only. Do not copy plugin state, sessions or credentials.
-    for name in ('skills','agents','commands','rules','output-styles'):
+    record=code/'profile-sync.json'
+    before={rel for rel in read_json(record).get('copied',[]) if safe_relative(rel)} if record.exists() else earlier_copies(source,code)
+    copied=set()
+    for name in SHARED_FOLDERS:
         if (source/name).is_dir():
             dest=code/name
             if dest.is_symlink(): raise ValueError('Lien inattendu : '+str(dest))
@@ -98,8 +165,15 @@ def sync(code):
                         link=Path(base)/entry
                         if link.is_symlink() and os.path.lexists(source/name/link.relative_to(dest)):
                             link.unlink()
-            shutil.copytree(source/name,dest,dirs_exist_ok=True,symlinks=False,
-                ignore=shutil.ignore_patterns('.git','node_modules','__pycache__','.DS_Store'))
+            ignore=skipped(source)
+            shutil.copytree(source/name,dest,dirs_exist_ok=True,symlinks=False,ignore=ignore)
+            for base, dirs, files in os.walk(source/name,followlinks=True):
+                dirs[:]=[d for d in dirs if d not in ignore(base,dirs)]
+                copied.update(str((Path(base)/f).relative_to(source)) for f in files if f not in ignore(base,files))
+    # macOS file names ignore case, so a file renamed only by case in ~/.claude is still there.
+    lower={rel.lower() for rel in copied}
+    remove_dropped(code,sorted(rel for rel in before-copied if rel.lower() not in lower))
+    write_json(record,{'version':1,'copied':sorted(copied)})
     mixed=read_json(code/'.claude.json')
     mixed['mcpServers']=read_json(Path.home()/'.claude.json').get('mcpServers',{})
     write_json(code/'.claude.json',mixed)

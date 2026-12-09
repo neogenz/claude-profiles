@@ -55,7 +55,7 @@ Le profil **Personnel** garde ses emplacements existants. Le moteur et le lien P
 
 Une copie initiale des réglages, skills, agents, commandes, règles, styles et définitions MCP est créée depuis le profil personnel. `~/.claude/CLAUDE.md` n’est pas copié : Claude Code le lit déjà comme instructions d’un dossier parent pour tout projet situé dans le dossier personnel, et une copie le chargerait deux fois. La copie laissée par une ancienne version est supprimée à la synchronisation, même si elle est devenue obsolète. Un profil en configuration indépendante n’est jamais synchronisé et garde son propre `CLAUDE.md`. Avec la synchronisation activée, cette copie est actualisée au démarrage d’une nouvelle instance. Afficher une instance déjà ouverte ne la synchronise pas. Pour synchroniser sans ouvrir Claude, instance fermée : `claude-profiles.py sync <profil>`.
 
-Les fichiers de même nom sont remplacés ; les fichiers supplémentaires ne sont pas supprimés. Modifiez la source commune via le configurateur, ou désactivez la synchronisation avant de personnaliser les copies. Réactiver la synchronisation remplace les modifications locales correspondantes lors de son prochain passage.
+Les fichiers de même nom sont remplacés. Un skill, agent, commande, règle ou style supprimé du profil personnel quitte aussi le profil à la synchronisation suivante : il est mis de côté dans `~/Library/Application Support/Claude-Profile-Launcher/removed-by-sync/`, jamais effacé. Seuls les fichiers venus du profil personnel sont concernés (liste tenue dans `profile-sync.json` du profil) : un skill installé dans ce profil seul reste. `skills/synced/`, où Claude range les skills claude.ai du compte connecté, et `skills/.trash/`, ses skills supprimés, ne sont jamais copiés : chaque profil a les siens. Un profil synchronisé avant l’apparition de cette liste garde un skill supprimé du profil personnel avant la mise à jour, car rien ne le distingue alors d’un skill propre au profil. Modifiez la source commune via le configurateur, ou désactivez la synchronisation avant de personnaliser les copies. Réactiver la synchronisation remplace les modifications locales correspondantes lors de son prochain passage.
 
 Désactiver la synchronisation conserve les copies. Les hooks et la barre d’état copiés peuvent encore référencer des scripts du profil personnel.
 
@@ -75,7 +75,7 @@ Ce dépôt réinstalle l’outil ; il ne sauvegarde pas vos comptes ni votre con
 
 - Les instances en cours d’exécution restent nommées **Claude** dans le Dock. Le gestionnaire distingue les profils et active l’instance par son PID.
 - Pas de suppression ni de renommage des profils dans cette version.
-- La copie de configuration est additive, sans résolution de conflits ni sauvegarde automatique des modifications locales écrasées.
+- La copie de configuration n’a pas de résolution de conflits ni de sauvegarde automatique des modifications locales écrasées.
 - Les lanceurs réutilisant une instance peuvent demander l’autorisation macOS d’automatiser System Events ; l’activation depuis le gestionnaire utilise directement le PID.
 - Les mécanismes de profils ont été vérifiés avec Claude 4.4212.0. Leur fonctionnement après une mise à jour de Claude reste à contrôler.
 - Une compilation native réussie sur le Mac de développement ne valide pas tous les autres Mac, versions de macOS ou méthodes d’authentification.

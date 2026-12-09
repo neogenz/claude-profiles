@@ -81,6 +81,75 @@ with patch.object(Path, 'home', return_value=home), patch.object(p, 'ROOT', home
     p.sync(code)
     assert not (code / 'skills/example-skill').is_symlink() and (code / 'skills/example-skill/SKILL.md').read_text() == 'skill'
     assert shared.is_dir() and (shared / 'SKILL.md').read_text() == 'skill'
+    # claude.ai skills of the personal account stay out; the profile's own account folder stays in.
+    (source / 'skills/synced/personal-account/letter').mkdir(parents=True)
+    (source / 'skills/synced/personal-account/letter/SKILL.md').write_text('personal claude.ai skill')
+    (code / 'skills/synced/cla-account').mkdir(parents=True)
+    (code / 'skills/synced/cla-account/manifest.json').write_text('{}')
+    # A skill installed in this profile alone, and one with a nested folder that the default profile drops later.
+    (code / 'skills/cla-only').mkdir(parents=True)
+    (code / 'skills/cla-only/SKILL.md').write_text('cla skill')
+    (source / 'skills/old-skill/references').mkdir(parents=True)
+    (source / 'skills/old-skill/SKILL.md').write_text('old')
+    (source / 'skills/old-skill/references/notes.md').write_text('notes')
+    (source / 'agents').mkdir()
+    (source / 'agents/reviewer.md').write_text('agent')
+    p.sync(code)
+    assert not (code / 'skills/synced/personal-account').exists(), 'Another account’s claude.ai skills must not be copied'
+    assert (code / 'skills/synced/cla-account/manifest.json').exists()
+    assert (code / 'skills/old-skill/references/notes.md').read_text() == 'notes' and (code / 'agents/reviewer.md').exists()
+    copied = json.loads((code / 'profile-sync.json').read_text())['copied']
+    assert 'skills/old-skill/references/notes.md' in copied and 'skills/example-skill/SKILL.md' in copied
+    assert not any(rel.startswith('skills/synced/') or rel.startswith('skills/cla-only/') for rel in copied)
+    (source / 'skills/old-skill/references/notes.md').unlink()
+    (source / 'skills/old-skill/references').rmdir()
+    (source / 'skills/old-skill/SKILL.md').unlink()
+    (source / 'skills/old-skill').rmdir()
+    (source / 'agents/reviewer.md').unlink()
+    p.sync(code)
+    assert not (code / 'skills/old-skill').exists(), 'A skill deleted in the default profile must leave the profile, empty folders included'
+    assert not (code / 'agents/reviewer.md').exists() and (code / 'agents').is_dir()
+    removed = list((p.ROOT / 'removed-by-sync' / 'claude-cla').glob('*/skills/old-skill/references/notes.md'))
+    assert len(removed) == 1 and removed[0].read_text() == 'notes', 'A removed file must be kept aside'
+    assert (code / 'skills/cla-only/SKILL.md').read_text() == 'cla skill', 'A skill installed in this profile alone must stay'
+    assert (code / 'skills/example-skill/SKILL.md').read_text() == 'skill'
+    assert (code / 'skills/synced/cla-account/manifest.json').exists()
+    # Without a record (profiles synced before it existed), leftovers inside a skill of ~/.claude go, the profile's own skills stay.
+    (code / 'profile-sync.json').unlink()
+    (code / 'skills/example-skill/old-reference.md').write_text('left by an earlier sync')
+    p.sync(code)
+    assert not (code / 'skills/example-skill/old-reference.md').exists() and (code / 'skills/example-skill/SKILL.md').exists()
+    assert (code / 'skills/cla-only/SKILL.md').read_text() == 'cla skill' and (code / 'skills/synced/cla-account/manifest.json').exists()
+    # Each profile keeps its own deleted skills; the default profile's are never copied or moved.
+    (source / 'skills/.trash/123-personal').mkdir(parents=True)
+    (source / 'skills/.trash/123-personal/SKILL.md').write_text('deleted personal skill')
+    (code / 'skills/.trash/456-cla').mkdir(parents=True)
+    (code / 'skills/.trash/456-cla/SKILL.md').write_text('deleted cla skill')
+    (code / 'skills/example-skill/node_modules/dep').mkdir(parents=True)
+    (code / 'skills/example-skill/node_modules/dep/index.js').write_text('installed in the profile')
+    (code / 'profile-sync.json').unlink()
+    p.sync(code)
+    assert not (code / 'skills/.trash/123-personal').exists() and (code / 'skills/.trash/456-cla/SKILL.md').exists()
+    assert (code / 'skills/example-skill/node_modules/dep/index.js').exists(), 'Files the copy never writes belong to the profile'
+    # A file renamed only by case stays: macOS sees the old and new names as the same file.
+    (source / 'skills/example-skill/SKILL.md').rename(source / 'skills/example-skill/skill.md')
+    p.sync(code)
+    (source / 'skills/example-skill/skill.md').rename(source / 'skills/example-skill/SKILL.md')
+    p.sync(code)
+    assert (code / 'skills/example-skill/SKILL.md').read_text() == 'skill'
+    # A tampered record never reaches outside the shared folders.
+    (home / 'outside.txt').write_text('keep')
+    (code / 'profile-sync.json').write_text(json.dumps({'version': 1, 'copied': ['../outside.txt', 'settings.json', 'skills/../../outside.txt']}))
+    p.sync(code)
+    assert (home / 'outside.txt').read_text() == 'keep' and (code / 'settings.json').exists()
+    # A profile skill linked to a shared folder is never emptied, even when its name was copied before.
+    linked = home / '.agents/skills/linked-skill'
+    linked.mkdir(parents=True)
+    (linked / 'SKILL.md').write_text('shared by another tool')
+    (code / 'skills/linked-skill').symlink_to(linked)
+    (code / 'profile-sync.json').write_text(json.dumps({'version': 1, 'copied': ['skills/linked-skill/SKILL.md']}))
+    p.sync(code)
+    assert (linked / 'SKILL.md').read_text() == 'shared by another tool' and (code / 'skills/linked-skill').is_symlink()
     with patch.object(p.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, f'111 {p.APP}/Contents/MacOS/Claude\n123 {p.APP}/Contents/MacOS/Claude --user-data-dir={data}-other\n456 {p.APP}/Contents/MacOS/Claude --user-data-dir={data}\n')):
         assert p.processes(data) == [456]
         assert p.processes(None) == [111]
