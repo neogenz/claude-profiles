@@ -359,7 +359,7 @@ struct ProfilesView: View {
 @main
 struct ClaudeProfilesApp: App {
     var body: some Scene {
-        WindowGroup("Profils Claude") { ProfilesView() }
-            .commands { CommandGroup(replacing: .newItem) {} }
+        // A single Window, unlike a WindowGroup without its New Window command, comes back when the Dock icon is clicked.
+        Window("Profils Claude", id: "profiles") { ProfilesView() }
     }
 }
