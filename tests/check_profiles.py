@@ -71,6 +71,46 @@ with patch.object(Path, 'home', return_value=home), patch.object(p, 'ROOT', home
     (code / 'settings.json').write_text(json.dumps(settings))
     p.sync(code)
     assert agents_md() == 'claude-md', 'A profile choice must survive the sync'
+    # The profile's own permission rules and skill overrides stay on top of the shared ones.
+    shared_before = (source / 'settings.json').read_bytes()
+    shared_settings = json.loads(shared_before)
+    shared_settings['permissions'] = {'deny': ['Bash(sudo *)'], 'ask': ['Read(**/.env)', 'Bash(old *)'], 'defaultMode': 'auto'}
+    shared_settings['skillOverrides'] = {'unused-skill': 'name-only', 'work-skill': 'name-only'}
+    (source / 'settings.json').write_text(json.dumps(shared_settings))
+    p.sync(code)
+    settings = json.loads((code / 'settings.json').read_text())
+    settings['permissions']['deny'].append('Read(**/.env)')
+    settings['skillOverrides'].update({'work-skill': 'on', 'personal-skill': 'name-only'})
+    (code / 'settings.json').write_text(json.dumps(settings))
+    shared_settings['permissions']['ask'].remove('Bash(old *)')
+    shared_settings['permissions']['deny'].append('Bash(dd *)')
+    del shared_settings['skillOverrides']['unused-skill']
+    (source / 'settings.json').write_text(json.dumps(shared_settings))
+    p.sync(code)
+    expected_permissions = {'deny': ['Bash(sudo *)', 'Bash(dd *)', 'Read(**/.env)'], 'ask': ['Read(**/.env)'], 'defaultMode': 'auto'}
+    expected_overrides = {'work-skill': 'on', 'personal-skill': 'name-only'}
+    settings = json.loads((code / 'settings.json').read_text())
+    assert settings['permissions'] == expected_permissions, 'Own rules stay, a rule removed from ~/.claude leaves'
+    assert settings['skillOverrides'] == expected_overrides, 'Own overrides stay and win over the shared ones'
+    # Profiles synced before the record held settings: rules absent from the shared file are the profile's own.
+    record = json.loads((code / 'profile-sync.json').read_text())
+    del record['settings']
+    (code / 'profile-sync.json').write_text(json.dumps(record))
+    p.sync(code)
+    settings = json.loads((code / 'settings.json').read_text())
+    assert settings['permissions'] == expected_permissions and settings['skillOverrides'] == expected_overrides
+    (source / 'settings.json').write_bytes(shared_before)
+    # A shared rule revoked while ~/.claude/settings.local.json was missing still leaves the profile.
+    local_before = (source / 'settings.local.json').read_bytes()
+    (source / 'settings.local.json').write_text(json.dumps({'permissions': {'allow': ['Bash(curl *)']}}))
+    p.sync(code)
+    (source / 'settings.local.json').unlink()
+    p.sync(code)
+    (source / 'settings.local.json').write_text(json.dumps({'permissions': {'allow': ['Read']}}))
+    p.sync(code)
+    assert json.loads((code / 'settings.local.json').read_text())['permissions']['allow'] == ['Read']
+    (source / 'settings.local.json').write_bytes(local_before)
+    p.sync(code)
     # A skill installer can link a profile skill to the same shared folder as the personal one.
     shared = home / '.agents/skills/example-skill'
     shared.mkdir(parents=True)

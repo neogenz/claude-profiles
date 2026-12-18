@@ -116,8 +116,21 @@ def remove_dropped(code, gone):
         print('Retirés du profil car supprimés dans ~/.claude :',moved,'fichier(s), mis de côté dans',backup)
 
 
+PERMISSION_LISTS=('allow','deny','ask')
+
+
+def shared_part(settings):
+    permissions=settings.get('permissions',{})
+    return {'permissions':{kind:permissions.get(kind,[]) for kind in PERMISSION_LISTS},
+        'skillOverrides':settings.get('skillOverrides',{})}
+
+
 def sync(code):
     source=Path.home()/'.claude'
+    record=code/'profile-sync.json'
+    previous=read_json(record)
+    # A settings file skipped below keeps its previous record, so its next sync still knows what it brought.
+    brought=dict(previous.get('settings',{}))
     # Source is always read-only. Plugins and all runtime state remain profile-specific.
     for name in ('settings.json','settings.local.json'):
         if name=='settings.local.json' and not (source/name).exists():
@@ -128,6 +141,19 @@ def sync(code):
             settings.pop(key,None)
             if key in local:
                 settings[key]=local[key]
+        # Permission rules and skill overrides that the previous sync did not bring were set in this profile,
+        # so they stay on top of the shared ones; without a record, the shared file stands in for what it brought.
+        brought[name]=shared_part(settings)
+        last=previous.get('settings',{}).get(name,brought[name])
+        mine=shared_part(local)
+        for kind in PERMISSION_LISTS:
+            shared=brought[name]['permissions'][kind]
+            own=[rule for rule in mine['permissions'][kind] if rule not in last['permissions'][kind] and rule not in shared]
+            if own:
+                settings.setdefault('permissions',{})[kind]=shared+own
+        own={skill:state for skill,state in mine['skillOverrides'].items() if last['skillOverrides'].get(skill)!=state}
+        if own:
+            settings['skillOverrides']={**brought[name]['skillOverrides'],**own}
         if name=='settings.json':
             # ~/.claude/CLAUDE.md is a parent-folder CLAUDE.md for every project here, which turns off
             # the default AGENTS.md loading; load both unless the profile chose otherwise.
@@ -150,8 +176,7 @@ def sync(code):
             if (code/name).is_symlink(): raise ValueError('Lien inattendu : '+name)
             shutil.copyfile(source/name,code/name)
     # Copy personal definitions only. Do not copy plugin state, sessions or credentials.
-    record=code/'profile-sync.json'
-    before={rel for rel in read_json(record).get('copied',[]) if safe_relative(rel)} if record.exists() else earlier_copies(source,code)
+    before={rel for rel in previous.get('copied',[]) if safe_relative(rel)} if record.exists() else earlier_copies(source,code)
     copied=set()
     for name in SHARED_FOLDERS:
         if (source/name).is_dir():
@@ -173,7 +198,7 @@ def sync(code):
     # macOS file names ignore case, so a file renamed only by case in ~/.claude is still there.
     lower={rel.lower() for rel in copied}
     remove_dropped(code,sorted(rel for rel in before-copied if rel.lower() not in lower))
-    write_json(record,{'version':1,'copied':sorted(copied)})
+    write_json(record,{'version':1,'copied':sorted(copied),'settings':brought})
     mixed=read_json(code/'.claude.json')
     mixed['mcpServers']=read_json(Path.home()/'.claude.json').get('mcpServers',{})
     write_json(code/'.claude.json',mixed)
