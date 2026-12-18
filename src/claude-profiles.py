@@ -139,12 +139,12 @@ def sync(code):
             if k.upper() != 'ANTHROPIC_CUSTOM_HEADERS'
             and not any(s in k.upper() for s in ('TOKEN','SECRET','PASSWORD','API_KEY','AUTH','CONFIG_DIR'))}
         write_json(code/name,settings)
-    # Claude Code already reads ~/.claude/CLAUDE.md as a parent-folder instruction file for
-    # every project under the home folder, so a profile copy loads the same instructions twice.
-    # Earlier syncs overwrote this file, so in a shared profile it is always a (possibly stale) copy.
+    # From Claude Code 2.1.347, with CLAUDE_CONFIG_DIR set, ~/.claude/CLAUDE.md can stop loading. Importing it
+    # keeps it loading, and only once in projects under the home folder, where a copy would load it twice.
+    # Each sync rewrites this file, so instructions written here while the profile was independent are lost.
     instructions=code/'CLAUDE.md'
     if instructions.is_symlink(): raise ValueError('Lien inattendu : CLAUDE.md')
-    instructions.unlink(missing_ok=True)
+    instructions.write_text('@~/.claude/CLAUDE.md\n')
     for name in ('RTK.original.md',):
         if (source/name).is_file():
             if (code/name).is_symlink(): raise ValueError('Lien inattendu : '+name)

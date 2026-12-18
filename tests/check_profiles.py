@@ -50,10 +50,11 @@ with patch.object(Path, 'home', return_value=home), patch.object(p, 'ROOT', home
     assert 'apiKeyHelper' not in local
     assert local['hooks'] == {'SessionStart': []}
     assert (code / 'output-styles/concise.md').read_text() == 'style'
-    assert not (code / 'CLAUDE.md').exists()
+    imports_personal = '@~/.claude/CLAUDE.md\n'
+    assert (code / 'CLAUDE.md').read_text() == imports_personal
     (code / 'CLAUDE.md').write_text('outdated instructions')
     p.sync(code)
-    assert not (code / 'CLAUDE.md').exists(), 'A copy left by an earlier sync should be removed, even if outdated'
+    assert (code / 'CLAUDE.md').read_text() == imports_personal, 'A copy left by an earlier sync should become the import'
     assert 'oauthAccount' not in json.loads((code / '.claude.json').read_text())
     settings['enabledPlugins'] = {'cla-only': True}
     (code / 'settings.json').write_text(json.dumps(settings))
